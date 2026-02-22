@@ -1,0 +1,11 @@
+# AIER API — run from repo root: docker compose up -d --build
+# Copy env.example to .env and set values (see env.example). Do not commit .env.
+
+services:
+  aier:
+    build: .
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
+    restart: unless-stopped
