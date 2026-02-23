@@ -25,6 +25,7 @@ logs/
 *.md
 DEPLOY.md
 SPEC.md
+API_HANDLING.md
 
 
 # IDE and OS
