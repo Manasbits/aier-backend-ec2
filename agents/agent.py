@@ -57,6 +57,7 @@ from utils.db import (
     get_financial_csv,
     get_peers_csv,
 )
+from utils.axiom_logging import get_logger as _get_structured_logger
 from utils.logger import RunLogger
 from utils.prompt_templates import (
     COMPILER_SYSTEM,
@@ -66,8 +67,8 @@ from utils.prompt_templates import (
     PLANNER_SYSTEM_BASE,
 )
 
-# Module-level logger — set at start of run_analysis so pipeline steps can log
 _logger: RunLogger | None = None
+_slog = None  # structured logger (axiom + stdout JSON)
 
 # =============================================================================
 # OpenRouter client
@@ -825,7 +826,7 @@ async def run_compiler(
 # Main entry point
 # =============================================================================
 
-async def run_analysis(ticker: str, mode: str) -> str:
+async def run_analysis(ticker: str, mode: str, *, request_id: str | None = None) -> str:
     """
     Run the full analysis pipeline for a given ticker and mode.
 
@@ -833,6 +834,7 @@ async def run_analysis(ticker: str, mode: str) -> str:
         ticker: Company ticker, e.g. "ANGELONE", "RELIANCE"
         mode:   One of: full_report, risk_analysis, valuation,
                         peer_comparison, buffett_audit
+        request_id: Optional request ID for log correlation.
 
     Returns:
         HTML string of the compiled report.
@@ -841,16 +843,18 @@ async def run_analysis(ticker: str, mode: str) -> str:
         ValueError: if the ticker is not found in the DB or the planner
                     returns invalid JSON.
     """
-    global _logger
+    global _logger, _slog
 
     ticker = ticker.upper()
-    _logger = RunLogger.for_run(ticker, mode, agent_name="agent")
+    _logger = RunLogger.for_run(ticker, mode, agent_name="agent", request_id=request_id)
+    _slog = _get_structured_logger("agent", request_id=request_id or "", ticker=ticker, mode=mode, agent="agent")
+
     print(f"[AIER] Log → {_logger.path}")
     print(f"[AIER] Starting analysis: {ticker} / {mode}")
+    _slog.info("Pipeline started", extra={"event": "phase_change", "phase": "prefetch"})
 
     _logger.section("Pre-fetch")
 
-    # --- Pre-fetch: lightweight context for the planner ---
     company_info, documents = await asyncio.gather(
         get_company_info(ticker),
         get_documents(ticker),
@@ -858,6 +862,7 @@ async def run_analysis(ticker: str, mode: str) -> str:
 
     if not company_info:
         _logger.error(f"Ticker '{ticker}' not found in database")
+        _slog.error("Ticker not found", extra={"event": "phase_change", "phase": "failed"})
         raise ValueError(
             f"Ticker '{ticker}' not found in the database. "
             "Run the scraper to populate it first."
@@ -872,6 +877,7 @@ async def run_analysis(ticker: str, mode: str) -> str:
 
     # --- Step 1: Planner ---
     _logger.section("Loop 1 — Planner")
+    _slog.info("Planner started", extra={"event": "phase_change", "phase": "planner"})
     print("[AIER] Running planner...")
     plan = await run_planner(ticker, mode, company_info, doc_index)
 
@@ -883,6 +889,7 @@ async def run_analysis(ticker: str, mode: str) -> str:
 
     # --- Step 2: Workers in parallel ---
     _logger.section("Loop 2 — Workers")
+    _slog.info("Workers started", extra={"event": "phase_change", "phase": "workers"})
     print("[AIER] Running workers in parallel...")
     worker_tasks = []
     for spec in workers:
@@ -892,7 +899,6 @@ async def run_analysis(ticker: str, mode: str) -> str:
         elif worker_type == "doc_reader":
             worker_tasks.append(run_doc_reader(spec))
         else:
-            # Unknown type — produce a failed result record as an awaitable
             async def _unknown(s: dict = spec) -> dict:
                 return {
                     "worker": s.get("name", "unknown"),
@@ -913,9 +919,11 @@ async def run_analysis(ticker: str, mode: str) -> str:
 
     # --- Step 3: Compiler ---
     _logger.section("Loop 3 — Compiler")
+    _slog.info("Compiler started", extra={"event": "phase_change", "phase": "compiler"})
     print("[AIER] Running compiler...")
     html = await run_compiler(goal, list(results), ticker, mode, company_info)
     print(f"[AIER] Report compiled: {len(html):,} chars")
 
     _logger.done(f"HTML report: **{len(html):,}** chars")
+    _slog.info("Pipeline complete", extra={"event": "phase_change", "phase": "done"})
     return html

@@ -44,16 +44,17 @@ def _md_fence(content: str, lang: str = "") -> str:
 class RunLogger:
     """Write a structured markdown log for one analysis run."""
 
-    def __init__(self, log_path: Path, ticker: str, mode: str, agent_name: str):
+    def __init__(self, log_path: Path, ticker: str, mode: str, agent_name: str,
+                 request_id: str | None = None):
         self.path = log_path
         self._ticker = ticker
         self._mode = mode
         self._agent = agent_name
+        self._request_id = request_id or ""
         self._start = datetime.now()
         self._buf: list[str] = []
         self._tool_call_count = 0
 
-        # Write header
         self._write_header()
 
     # ------------------------------------------------------------------
@@ -67,21 +68,25 @@ class RunLogger:
         mode: str,
         agent_name: str,
         log_dir: Path | None = None,
+        request_id: str | None = None,
     ) -> "RunLogger":
         """
         Create a RunLogger for one analysis run.
 
-        Log file: <log_dir>/<TICKER>_<mode>_<timestamp>_<agent>.md
+        Log file: <log_dir>/<TICKER>_<mode>_<timestamp>_<short_id>_<agent>.md
         log_dir defaults to <repo_root>/logs/
         """
         if log_dir is None:
-            # utils/logger.py -> repo root = parent.parent
             log_dir = Path(__file__).resolve().parent.parent / "logs"
         log_dir.mkdir(parents=True, exist_ok=True)
 
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        filename  = f"{ticker.upper()}_{mode}_{timestamp}_{agent_name}.md"
-        return cls(log_dir / filename, ticker, mode, agent_name)
+        short_id = (request_id or "")[:8]
+        if short_id:
+            filename = f"{ticker.upper()}_{mode}_{timestamp}_{short_id}_{agent_name}.md"
+        else:
+            filename = f"{ticker.upper()}_{mode}_{timestamp}_{agent_name}.md"
+        return cls(log_dir / filename, ticker, mode, agent_name, request_id)
 
     # ------------------------------------------------------------------
     # Public API
@@ -191,6 +196,7 @@ class RunLogger:
     # ------------------------------------------------------------------
 
     def _write_header(self) -> None:
+        rid_row = f"| **Request ID** | `{self._request_id}` |\n" if self._request_id else ""
         header = (
             f"# AIER Run Log — {self._ticker} / {self._mode}\n\n"
             f"| Field | Value |\n"
@@ -198,6 +204,7 @@ class RunLogger:
             f"| **Ticker** | `{self._ticker}` |\n"
             f"| **Mode** | `{self._mode}` |\n"
             f"| **Agent** | `{self._agent}` |\n"
+            f"{rid_row}"
             f"| **Started** | {self._start.strftime('%Y-%m-%d %H:%M:%S')} |\n"
             f"| **Log file** | `{self.path.name}` |\n"
         )

@@ -50,11 +50,11 @@ from utils.db import (
     get_financial_csv,
     get_peers_csv,
 )
+from utils.axiom_logging import get_logger as _get_structured_logger
 from utils.logger import RunLogger
 
-# Module-level logger — set once at the start of run_analysis so every
-# helper function can reach it without threading it through every signature.
 _logger: RunLogger | None = None
+_slog = None  # structured logger (axiom + stdout JSON)
 
 # =============================================================================
 # OpenRouter client + model config
@@ -893,7 +893,7 @@ async def run_compiler(
 # Public entry point (consumed by main.py)
 # =============================================================================
 
-async def run_analysis(ticker: str, mode: str) -> str:
+async def run_analysis(ticker: str, mode: str, *, request_id: str | None = None) -> str:
     """
     Run the three-loop pipeline for a given ticker and mode.
 
@@ -901,16 +901,18 @@ async def run_analysis(ticker: str, mode: str) -> str:
     Raises ValueError if the ticker is not found in the DB or the planner
     returns invalid JSON.
     """
-    global _logger
+    global _logger, _slog
 
     ticker = ticker.upper()
-    _logger = RunLogger.for_run(ticker, mode, agent_name="agent1")
+    _logger = RunLogger.for_run(ticker, mode, agent_name="agent1", request_id=request_id)
+    _slog = _get_structured_logger("agent1", request_id=request_id or "", ticker=ticker, mode=mode, agent="agent1")
+
     print(f"[agent1] Log → {_logger.path}")
     print(f"[agent1] Starting: {ticker} / {mode}")
+    _slog.info("Pipeline started", extra={"event": "phase_change", "phase": "prefetch"})
 
     _logger.section("Pre-fetch")
 
-    # Pre-fetch company context
     company_info, documents = await asyncio.gather(
         get_company_info(ticker),
         get_documents(ticker),
@@ -918,6 +920,7 @@ async def run_analysis(ticker: str, mode: str) -> str:
 
     if not company_info:
         _logger.error(f"Ticker '{ticker}' not found in database")
+        _slog.error("Ticker not found", extra={"event": "phase_change", "phase": "failed"})
         raise ValueError(
             f"Ticker '{ticker}' not found in the database. "
             "Run the scraper to populate it first."
@@ -932,6 +935,7 @@ async def run_analysis(ticker: str, mode: str) -> str:
 
     # --- Loop 1: Plan ---
     _logger.section("Loop 1 — Planner")
+    _slog.info("Planner started", extra={"event": "phase_change", "phase": "planner"})
     print("[agent1] Loop 1 — Planner (Claude + thinking)...")
     plan = await run_planner(ticker, mode, company_info, doc_index)
 
@@ -943,6 +947,7 @@ async def run_analysis(ticker: str, mode: str) -> str:
 
     # --- Loop 2: Execute ---
     _logger.section("Loop 2 — Executor")
+    _slog.info("Executor started", extra={"event": "phase_change", "phase": "executor"})
     print("[agent1] Loop 2 — Executor (Claude + thinking + tools)...")
     analysis_text = await run_executor(ticker, mode, plan)
     _logger.info(f"Executor produced **{len(analysis_text):,}** chars of analysis")
@@ -950,9 +955,11 @@ async def run_analysis(ticker: str, mode: str) -> str:
 
     # --- Loop 3: Compile ---
     _logger.section("Loop 3 — Compiler")
+    _slog.info("Compiler started", extra={"event": "phase_change", "phase": "compiler"})
     print("[agent1] Loop 3 — Compiler (Claude + thinking, streaming)...")
     html = await run_compiler(ticker, mode, goal, analysis_text)
     print(f"[agent1] Report compiled: {len(html):,} chars")
 
     _logger.done(f"HTML report: **{len(html):,}** chars")
+    _slog.info("Pipeline complete", extra={"event": "phase_change", "phase": "done"})
     return html
