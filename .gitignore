@@ -23,9 +23,10 @@ logs/
 
 # Markdown (optional docs; allow DEPLOY guide)
 *.md
-DEPLOY.md
-SPEC.md
-API_HANDLING.md
+!DEPLOY.md
+!SPEC.md
+!API_HANDLING.md
+!AGENT_PERFORMANCE_ANALYSIS.md
 
 
 # IDE and OS
